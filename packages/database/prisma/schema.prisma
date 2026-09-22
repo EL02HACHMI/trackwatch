@@ -1,0 +1,456 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum PlanCode {
+  FREE
+  PRO
+  BUSINESS
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum TrackerStatus {
+  ACTIVE
+  PAUSED
+  ERROR
+  BLOCKED
+  NOT_FOUND
+  INVALID_SELECTOR
+  TEMPORARY_FAILURE
+}
+
+enum ValueType {
+  TEXT
+  NUMBER
+  PRICE
+  DATE
+  BOOLEAN
+  PERCENTAGE
+  RATING
+  AVAILABILITY
+  CUSTOM
+}
+
+enum ConditionOperator {
+  CHANGE
+  EQUALS
+  NOT_EQUALS
+  GREATER_THAN
+  LESS_THAN
+  GREATER_OR_EQUAL
+  LESS_OR_EQUAL
+  CONTAINS
+  NOT_CONTAINS
+  AVAILABLE
+  UNAVAILABLE
+  DECREASES_BY_PERCENT
+  INCREASES_BY_PERCENT
+}
+
+enum Frequency {
+  FIFTEEN_MINUTES
+  THIRTY_MINUTES
+  ONE_HOUR
+  SIX_HOURS
+  TWELVE_HOURS
+  ONE_DAY
+}
+
+enum CheckStatus {
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  CANCELED
+  SUPPRESSED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  DISCORD
+  TELEGRAM
+  WEB_PUSH
+  WHATSAPP
+  WEBHOOK
+}
+
+model User {
+  id                String              @id @default(cuid())
+  email             String              @unique
+  name              String?
+  passwordHash      String
+  emailVerifiedAt   DateTime?
+  phoneNumberEncrypted String?
+  phoneLast4         String?
+  phoneVerifiedAt    DateTime?
+  role              UserRole            @default(USER)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  sessions          Session[]
+  emailVerifications EmailVerification[]
+  passwordResets    PasswordReset[]
+  subscription      Subscription?
+  trackers          Tracker[]
+  notifications     Notification[]
+  notificationSettings NotificationSettings?
+  notificationUsages NotificationUsage[]
+  phoneVerifications PhoneVerification[]
+  webhooks          Webhook[]
+  apiKeys           ApiKey[]
+  auditLogs         AuditLog[]
+  usageRecords      UsageRecord[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  tokenHash    String   @unique
+  userAgent    String?
+  ipAddress    String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  revokedAt    DateTime?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model EmailVerification {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  usedAt    DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  usedAt    DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Plan {
+  id               String         @id @default(cuid())
+  code             PlanCode       @unique
+  name             String
+  trackerLimit     Int
+  minFrequency     Frequency
+  historyDays      Int?
+  monthlyPriceCents Int           @default(0)
+  createdAt        DateTime       @default(now())
+  subscriptions    Subscription[]
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  userId               String             @unique
+  planId               String
+  status               SubscriptionStatus @default(ACTIVE)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  currentPeriodEndsAt  DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                 Plan               @relation(fields: [planId], references: [id])
+}
+
+model Tracker {
+  id                 String            @id @default(cuid())
+  userId             String
+  name               String
+  url                String
+  normalizedUrl      String
+  valueType          ValueType
+  conditionOperator  ConditionOperator
+  conditionValue     String?
+  frequency          Frequency
+  status             TrackerStatus     @default(ACTIVE)
+  duplicateFingerprint String
+  lastCheckedAt      DateTime?
+  nextCheckAt        DateTime?
+  consecutiveErrors  Int               @default(0)
+  cooldownUntil      DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  target             TrackerTarget?
+  checks             TrackerCheck[]
+  values             TrackerValue[]
+  events             TrackerEvent[]
+  notifications      Notification[]
+  notificationSettings TrackerNotificationSettings?
+
+  @@unique([userId, duplicateFingerprint])
+  @@index([userId, status])
+  @@index([nextCheckAt])
+}
+
+model TrackerTarget {
+  id        String   @id @default(cuid())
+  trackerId String  @unique
+  kind      String
+  selector  String?
+  attribute String?
+  label     String?
+  createdAt DateTime @default(now())
+  tracker   Tracker  @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+}
+
+model TrackerCheck {
+  id             String       @id @default(cuid())
+  trackerId      String
+  status         CheckStatus
+  startedAt      DateTime     @default(now())
+  finishedAt     DateTime?
+  durationMs     Int?
+  httpStatus     Int?
+  errorCode      String?
+  errorMessage   String?
+  attempt        Int          @default(1)
+  tracker        Tracker      @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+  value          TrackerValue?
+
+  @@index([trackerId, startedAt])
+  @@index([status])
+}
+
+model TrackerValue {
+  id               String       @id @default(cuid())
+  trackerId        String
+  checkId          String?      @unique
+  rawValue         String
+  normalizedText   String
+  normalizedNumber Decimal?
+  currency         String?
+  booleanValue     Boolean?
+  capturedAt       DateTime     @default(now())
+  tracker          Tracker      @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+  check            TrackerCheck? @relation(fields: [checkId], references: [id], onDelete: SetNull)
+
+  @@index([trackerId, capturedAt])
+}
+
+model TrackerEvent {
+  id                       String   @id @default(cuid())
+  trackerId                String
+  userId                   String?
+  type                     String
+  message                  String
+  url                      String?
+  targetName               String?
+  targetType               ValueType?
+  previousValue            String?
+  currentValue             String?
+  normalizedPreviousValue  Json?
+  normalizedCurrentValue   Json?
+  changeType               String?
+  metadata                 Json?
+  createdAt                DateTime @default(now())
+  tracker                  Tracker  @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+  notifications            Notification[]
+
+  @@index([trackerId, createdAt])
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+}
+
+model Notification {
+  id                String                 @id @default(cuid())
+  userId            String
+  trackerId         String?
+  eventId           String?
+  channel           NotificationChannel?
+  type              String
+  status            NotificationStatus     @default(PENDING)
+  title             String
+  body              String
+  provider          String?
+  providerMessageId String?
+  attempts          Int                    @default(0)
+  nextAttemptAt     DateTime?
+  idempotencyKey    String?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  sentAt            DateTime?
+  failedAt          DateTime?
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tracker           Tracker?               @relation(fields: [trackerId], references: [id], onDelete: SetNull)
+  event             TrackerEvent?          @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  deliveries        NotificationDelivery[]
+
+  @@index([userId, createdAt])
+  @@index([trackerId])
+  @@index([eventId])
+  @@index([status, nextAttemptAt])
+  @@unique([idempotencyKey])
+}
+
+model NotificationDelivery {
+  id             String             @id @default(cuid())
+  notificationId String
+  channel        NotificationChannel
+  status         NotificationStatus
+  providerId     String?
+  errorMessage   String?
+  createdAt      DateTime           @default(now())
+  notification   Notification       @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+}
+
+model NotificationSettings {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  emailEnabled    Boolean  @default(true)
+  smsEnabled      Boolean  @default(false)
+  notifyOn        Json
+  cooldownMinutes Int      @default(15)
+  dailySmsLimit   Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TrackerNotificationSettings {
+  id                String   @id @default(cuid())
+  trackerId         String   @unique
+  useCustomSettings Boolean  @default(false)
+  emailEnabled      Boolean?
+  smsEnabled        Boolean?
+  notifyOn          Json?
+  cooldownMinutes   Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  tracker           Tracker  @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+}
+
+model NotificationUsage {
+  id         String   @id @default(cuid())
+  userId     String
+  month      String
+  emailCount Int      @default(0)
+  smsCount   Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+}
+
+model PhoneVerification {
+  id          String    @id @default(cuid())
+  userId      String
+  phoneLast4  String
+  codeHash    String
+  attempts    Int       @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  usedAt      DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Webhook {
+  id         String             @id @default(cuid())
+  userId     String
+  url        String
+  secretHash String
+  enabled    Boolean            @default(true)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([userId])
+}
+
+model WebhookDelivery {
+  id          String   @id @default(cuid())
+  webhookId   String
+  eventType   String
+  payload     Json
+  status      String
+  attempts    Int      @default(0)
+  nextRetryAt DateTime?
+  createdAt   DateTime @default(now())
+  webhook     Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId, createdAt])
+  @@index([nextRetryAt])
+}
+
+model ApiKey {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  prefix       String
+  keyHash      String    @unique
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  action      String
+  actorIp     String?
+  userAgent   String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action])
+}
+
+model UsageRecord {
+  id          String   @id @default(cuid())
+  userId      String
+  metric      String
+  quantity    Int
+  periodStart DateTime
+  periodEnd   DateTime
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, metric, periodStart])
+}

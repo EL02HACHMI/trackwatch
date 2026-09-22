@@ -1,0 +1,32 @@
+{
+  "name": "trackwatch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TrackWatch SaaS monorepo for public web price and content monitoring.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev": "concurrently -n web,api,worker -c cyan,green,magenta \"npm run dev -w apps/web\" \"npm run start:dev -w apps/api\" \"npm run dev -w apps/worker\"",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:generate": "npm run db:generate -w @trackwatch/database",
+    "db:migrate": "npm run db:migrate -w @trackwatch/database",
+    "db:seed": "npm run db:seed -w @trackwatch/database"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^5.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
