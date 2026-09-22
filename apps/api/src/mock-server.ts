@@ -65,6 +65,7 @@ type StoredUser = {
   email: string;
   name?: string;
   plan?: "FREE" | "PRO" | "BUSINESS";
+  emailVerifiedAt?: string;
   phoneNumber?: string;
   phoneVerifiedAt?: string;
   createdAt: string;
@@ -110,6 +111,15 @@ type PhoneVerification = {
   usedAt?: string;
 };
 
+type EmailVerification = {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  createdAt: string;
+  usedAt?: string;
+};
+
 type TrackerNotificationSettings = {
   trackerId: string;
   useCustomSettings: boolean;
@@ -129,6 +139,7 @@ type DataStore = {
   trackerNotificationSettings: Record<string, TrackerNotificationSettings>;
   notificationUsage: NotificationUsage[];
   phoneVerifications: PhoneVerification[];
+  emailVerifications: EmailVerification[];
 };
 
 const dataFile = new URL("../.local-data.json", import.meta.url);
@@ -159,15 +170,31 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/auth/register" && method === "POST") {
       const body = await readBody(request);
       const email = String(body.email ?? "demo@trackwatch.local").toLowerCase();
+      const phoneNumber = String(body.phoneNumber ?? "").trim();
+      if (phoneNumber && !isValidE164PhoneNumber(phoneNumber)) {
+        return json(response, { error: { code: "INVALID_PHONE", message: "Use an international phone number like +33612345678." } }, 400);
+      }
       let user = store.users.find((item) => item.email === email);
       if (!user) {
-        user = { id: randomUUID(), email, createdAt: new Date().toISOString() };
+        user = { id: randomUUID(), email, plan: "FREE", createdAt: new Date().toISOString() };
         if (body.name) {
           user.name = String(body.name);
         }
+        if (phoneNumber) {
+          user.phoneNumber = phoneNumber;
+        }
         store.users.push(user);
+        store.notificationSettings[user.id] = defaultNotificationSettings();
+        const emailVerification = createEmailVerification(user);
+        const phoneVerification = phoneNumber ? createPhoneVerification(user, phoneNumber) : null;
         addNotification({ title: "Account created", body: `${email} is ready to use locally.`, type: "system" });
         await saveStore();
+        return authenticate(response, user, {
+          emailVerification,
+          phoneVerification: phoneVerification
+            ? { ok: true, phoneNumber: maskPhoneNumber(phoneNumber), expiresInSeconds: 300, mockCode: phoneVerification.mockCode }
+            : null
+        });
       }
       return authenticate(response, user);
     }
@@ -185,7 +212,36 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/auth/me") {
-      return json(response, { user: store.users[0] });
+      const user = ensureDefaultUser();
+      return json(response, { user: publicUser(user) });
+    }
+
+    if (url.pathname === "/auth/verify-email" && method === "POST") {
+      const body = await readBody(request);
+      const token = String(body.token ?? "").trim();
+      const verification = store.emailVerifications.find((item) => item.tokenHash === hashSecret(token) && !item.usedAt);
+      if (!verification || new Date(verification.expiresAt).getTime() < Date.now()) {
+        return json(response, { error: { code: "EMAIL_VERIFICATION_INVALID", message: "This verification link is invalid or expired." } }, 400);
+      }
+      const user = store.users.find((item) => item.id === verification.userId);
+      if (!user) {
+        return notFound(response);
+      }
+      verification.usedAt = new Date().toISOString();
+      user.emailVerifiedAt = new Date().toISOString();
+      addNotification({ title: "Email vérifié", body: "Votre adresse email est confirmée.", type: "system" });
+      await saveStore();
+      return json(response, { ok: true });
+    }
+
+    if (url.pathname === "/auth/resend-email-verification" && method === "POST") {
+      const user = ensureDefaultUser();
+      if (user.emailVerifiedAt) {
+        return json(response, { sent: false, alreadyVerified: true });
+      }
+      const emailVerification = createEmailVerification(user);
+      await saveStore();
+      return json(response, emailVerification);
     }
 
     if (url.pathname === "/profile" && method === "GET") {
@@ -195,6 +251,8 @@ const server = createServer(async (request, response) => {
         email: user.email,
         name: user.name,
         plan: user.plan ?? "FREE",
+        emailVerified: Boolean(user.emailVerifiedAt),
+        emailVerifiedAt: user.emailVerifiedAt ?? null,
         phoneNumber: maskPhoneNumber(user.phoneNumber),
         phoneVerified: Boolean(user.phoneVerifiedAt),
         phoneVerifiedAt: user.phoneVerifiedAt ?? null
@@ -214,22 +272,13 @@ const server = createServer(async (request, response) => {
       if (existingRecent) {
         return json(response, { error: { code: "OTP_RATE_LIMITED", message: "Wait before requesting another code." } }, 429);
       }
-      const code = String(randomInt(100_000, 1_000_000));
-      store.phoneVerifications.unshift({
-        id: randomUUID(),
-        userId: user.id,
-        phoneNumber,
-        codeHash: hashSecret(code),
-        attempts: 0,
-        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
-        createdAt: new Date().toISOString()
-      });
+      const verification = createPhoneVerification(user, phoneNumber);
       await saveStore();
       return json(response, {
         ok: true,
         phoneNumber: maskPhoneNumber(phoneNumber),
         expiresInSeconds: 300,
-        mockCode: code
+        mockCode: verification.mockCode
       });
     }
 
@@ -816,7 +865,8 @@ function ensureStoreShape(input: Partial<DataStore>): DataStore {
     notificationSettings: input.notificationSettings ?? {},
     trackerNotificationSettings: input.trackerNotificationSettings ?? {},
     notificationUsage: input.notificationUsage ?? [],
-    phoneVerifications: input.phoneVerifications ?? []
+    phoneVerifications: input.phoneVerifications ?? [],
+    emailVerifications: input.emailVerifications ?? []
   };
   for (const user of shaped.users) {
     user.plan ??= "FREE";
@@ -993,6 +1043,11 @@ function hashSecret(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function maskEmail(email: string) {
+  const [name, domain] = email.split("@");
+  return `${name?.slice(0, 2) ?? ""}***@${domain ?? "unknown"}`;
+}
+
 function initialStore(): DataStore {
   const now = new Date().toISOString();
   return {
@@ -1036,13 +1091,15 @@ function initialStore(): DataStore {
     },
     trackerNotificationSettings: {},
     notificationUsage: [],
-    phoneVerifications: []
+    phoneVerifications: [],
+    emailVerifications: []
   };
 }
 
-function authenticate(response: ServerResponse, user: StoredUser) {
+function authenticate(response: ServerResponse, user: StoredUser, extra: Record<string, unknown> = {}) {
+  setCurrentLocalUser(user.id);
   response.setHeader("set-cookie", "accessToken=local-token; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800");
-  return json(response, { accessToken: "local-token", user: { id: user.id, email: user.email, role: "USER" } });
+  return json(response, { accessToken: "local-token", user: publicUser(user), ...extra });
 }
 
 function ensureDefaultUser() {
@@ -1052,8 +1109,67 @@ function ensureDefaultUser() {
   return store.users[0] as StoredUser;
 }
 
+function setCurrentLocalUser(userId: string) {
+  const index = store.users.findIndex((item) => item.id === userId);
+  if (index > 0) {
+    const [user] = store.users.splice(index, 1);
+    if (user) {
+      store.users.unshift(user);
+    }
+  }
+}
+
 function findTracker(id: string | undefined) {
   return store.trackers.find((item) => item.id === id);
+}
+
+function publicUser(user: StoredUser) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: "USER",
+    emailVerified: Boolean(user.emailVerifiedAt),
+    phoneNumber: maskPhoneNumber(user.phoneNumber),
+    phoneVerified: Boolean(user.phoneVerifiedAt)
+  };
+}
+
+function createEmailVerification(user: StoredUser) {
+  const token = randomUUID() + randomUUID();
+  const link = `${(process.env.APP_URL ?? "http://localhost:3001").replace(/\/$/, "")}/verify-email?token=${encodeURIComponent(token)}`;
+  store.emailVerifications.unshift({
+    id: randomUUID(),
+    userId: user.id,
+    tokenHash: hashSecret(token),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+    createdAt: new Date().toISOString()
+  });
+  store.emailVerifications = store.emailVerifications.slice(0, 200);
+  console.info(JSON.stringify({ level: "info", message: "mock email verification sent", email: maskEmail(user.email) }));
+  return {
+    sent: true,
+    expiresInSeconds: 24 * 60 * 60,
+    mockToken: token,
+    mockLink: link
+  };
+}
+
+function createPhoneVerification(user: StoredUser, phoneNumber: string) {
+  const code = String(randomInt(100_000, 1_000_000));
+  user.phoneNumber = phoneNumber;
+  delete user.phoneVerifiedAt;
+  store.phoneVerifications.unshift({
+    id: randomUUID(),
+    userId: user.id,
+    phoneNumber,
+    codeHash: hashSecret(code),
+    attempts: 0,
+    expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    createdAt: new Date().toISOString()
+  });
+  store.phoneVerifications = store.phoneVerifications.slice(0, 200);
+  return { mockCode: code };
 }
 
 function addNotification(input: Omit<Notification, "id" | "createdAt" | "read">) {

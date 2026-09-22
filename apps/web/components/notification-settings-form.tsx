@@ -65,6 +65,20 @@ export function NotificationSettingsForm() {
     setMessage("Numéro vérifié. Vous pouvez activer les SMS.");
   }
 
+  async function resendEmail() {
+    setMessage(null);
+    const result = await apiFetch<{ alreadyVerified?: boolean; mockLink?: string }>("/auth/resend-email-verification", {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+    if (result.alreadyVerified) {
+      await load();
+      setMessage("Votre email est déjà confirmé.");
+      return;
+    }
+    setMessage(result.mockLink ? `Email renvoyé. Lien de test local : ${result.mockLink}` : "Email renvoyé.");
+  }
+
   useEffect(() => {
     void load();
   }, []);
@@ -83,6 +97,20 @@ export function NotificationSettingsForm() {
           <div>
             <h2 className="text-xl font-semibold">Canaux</h2>
             <p className="text-sm text-muted">Choisissez comment TrackWatch vous prévient.</p>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-col gap-3 rounded-md border border-border p-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <p className="font-semibold">Email du compte</p>
+            <p className="text-sm text-muted">{profile.email}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={profile.emailVerified ? "good" : "warn"}>{profile.emailVerified ? "Email vérifié" : "À vérifier"}</Badge>
+            {!profile.emailVerified ? (
+              <button onClick={resendEmail} className="focus-ring h-9 rounded-md border border-border px-3 text-sm font-semibold">
+                Renvoyer
+              </button>
+            ) : null}
           </div>
         </div>
 

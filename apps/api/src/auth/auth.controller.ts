@@ -1,9 +1,9 @@
 import { Body, Controller, Get, Post, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
-import { AuthService } from "./auth.service.js";
+import { AuthService, type AuthUser } from "./auth.service.js";
 import { AuthGuard } from "./auth.guard.js";
 import { CurrentUser } from "./current-user.decorator.js";
-import { forgotPasswordSchema, loginSchema, registerSchema } from "./auth.schemas.js";
+import { forgotPasswordSchema, loginSchema, registerSchema, resendEmailVerificationSchema, verifyEmailSchema } from "./auth.schemas.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 
 @Controller("auth")
@@ -33,6 +33,17 @@ export class AuthController {
   @Post("forgot-password")
   forgotPassword(@Body(new ZodPipe(forgotPasswordSchema)) body: { email: string }) {
     return this.auth.createPasswordReset(body.email);
+  }
+
+  @Post("verify-email")
+  verifyEmail(@Body(new ZodPipe(verifyEmailSchema)) body: { token: string }) {
+    return this.auth.verifyEmail(body.token);
+  }
+
+  @Post("resend-email-verification")
+  @UseGuards(AuthGuard)
+  resendEmailVerification(@CurrentUser() user: AuthUser, @Body(new ZodPipe(resendEmailVerificationSchema)) body: { email?: string }) {
+    return this.auth.resendEmailVerification(user, body.email);
   }
 
   @Get("me")

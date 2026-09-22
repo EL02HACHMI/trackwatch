@@ -80,6 +80,8 @@ export type UserProfile = {
   email: string;
   name?: string;
   plan: string;
+  emailVerified: boolean;
+  emailVerifiedAt?: string | null;
   phoneNumber?: string | null;
   phoneVerified: boolean;
   phoneVerifiedAt?: string | null;

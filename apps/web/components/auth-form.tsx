@@ -13,14 +13,23 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     setLoading(true);
     const form = new FormData(event.currentTarget);
     try {
-      await apiFetch(`/auth/${mode}`, {
+      const result = await apiFetch<{ emailVerification?: { mockLink?: string } }>(`/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify({
           email: form.get("email"),
           password: form.get("password"),
-          ...(mode === "register" ? { name: form.get("name") } : {})
+          ...(mode === "register"
+            ? {
+                name: form.get("name"),
+                phoneNumber: form.get("phoneNumber") || undefined
+              }
+            : {})
         })
       });
+      if (mode === "register") {
+        window.location.href = result.emailVerification?.mockLink ?? "/verify-email?sent=1";
+        return;
+      }
       window.location.href = "/dashboard";
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Connexion impossible");
@@ -34,10 +43,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       <h1 className="text-2xl font-semibold">{mode === "login" ? "Connexion" : "Créer un compte"}</h1>
       <p className="mt-2 text-sm text-muted">Vous pouvez utiliser `demo@trackwatch.local` ou créer votre compte.</p>
       {mode === "register" ? (
-        <label className="mt-5 block text-sm font-medium">
-          Nom
-          <input name="name" className="focus-ring mt-2 h-11 w-full rounded-md border border-border bg-background px-3" />
-        </label>
+        <>
+          <label className="mt-5 block text-sm font-medium">
+            Nom
+            <input name="name" className="focus-ring mt-2 h-11 w-full rounded-md border border-border bg-background px-3" />
+          </label>
+          <label className="mt-4 block text-sm font-medium">
+            Téléphone <span className="font-normal text-muted">facultatif</span>
+            <input name="phoneNumber" placeholder="+33612345678" className="focus-ring mt-2 h-11 w-full rounded-md border border-border bg-background px-3" />
+            <span className="mt-2 block text-xs text-muted">Utile seulement si vous voulez recevoir des SMS. Vous devrez confirmer ce numéro.</span>
+          </label>
+        </>
       ) : null}
       <label className="mt-5 block text-sm font-medium">
         Email
