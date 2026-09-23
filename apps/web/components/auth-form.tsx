@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiFetch } from "../lib/api";
+import { BrandLogo } from "./brand-logo";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +41,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <form onSubmit={onSubmit} className="mx-auto w-full max-w-md rounded-md border border-border bg-card p-6">
+      <div className="mb-6">
+        <BrandLogo />
+      </div>
       <h1 className="text-2xl font-semibold">{mode === "login" ? "Connexion" : "Créer un compte"}</h1>
       <p className="mt-2 text-sm text-muted">Vous pouvez utiliser `demo@trackwatch.local` ou créer votre compte.</p>
       {mode === "register" ? (

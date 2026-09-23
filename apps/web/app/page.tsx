@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, Lock, Radar, Workflow } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
+import { BrandLogo } from "../components/brand-logo";
 import { ButtonLink } from "../components/ui";
 import { absoluteUrl, siteConfig } from "../lib/seo";
 
@@ -74,6 +75,9 @@ export default function HomePage() {
       <section className="border-b border-border bg-[linear-gradient(120deg,hsl(210_24%_98%),hsl(174_30%_91%))]">
         <div className="mx-auto grid min-h-[86vh] max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-[1.05fr_0.95fr]">
           <div>
+            <div className="mb-8">
+              <BrandLogo />
+            </div>
             <p className="mb-4 inline-flex rounded bg-white px-3 py-1 text-sm font-medium text-primary shadow-sm">Surveillance simple des pages publiques</p>
             <h1 className="max-w-3xl text-4xl font-bold leading-tight md:text-6xl">Surveillez n'importe quelle information importante sur le Web.</h1>
             <p className="mt-6 max-w-2xl text-lg text-muted">Créez une alerte en moins d'une minute et recevez une notification lorsqu'un prix, un stock, une annonce ou une information change.</p>
@@ -167,7 +171,7 @@ export default function HomePage() {
         </div>
       </section>
       <footer className="mx-auto flex max-w-6xl flex-col gap-3 px-5 py-8 text-sm text-muted md:flex-row md:items-center md:justify-between">
-        <span>TrackWatch</span>
+        <BrandLogo compact={false} />
         <div className="flex gap-4">
           <a href="/privacy">Confidentialité</a>
           <a href="/terms">Conditions</a>
