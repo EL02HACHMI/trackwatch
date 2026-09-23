@@ -8,7 +8,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter.js";
 import { requestIdMiddleware } from "./common/request-id.middleware.js";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:3000").split(",");
 
   app.use(requestIdMiddleware);

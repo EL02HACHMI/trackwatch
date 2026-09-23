@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Lock, Radar, Workflow } from "lucide-react";
+import { CheckCircle2, Lock, Radar, Workflow } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { BrandLogo } from "../components/brand-logo";

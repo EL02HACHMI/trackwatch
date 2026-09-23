@@ -2,6 +2,7 @@ import { Worker, Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { Prisma, PrismaClient, type TrackerTarget, type ValueType } from "@trackwatch/database";
 import * as cheerio from "cheerio";
+import { createDecipheriv, createHash } from "node:crypto";
 import {
   buildTrackerChangedMessage,
   TrackWatchError,
@@ -404,7 +405,10 @@ async function enqueueNotificationsForEvent(options: {
 
 async function sendNotification(job: NotificationJob, attempt: number) {
   const idempotencyKey = notificationIdempotencyKey(job.eventId, job.channel);
-  const notification = await prisma.notification.findUnique({ where: { idempotencyKey } });
+  const notification = await prisma.notification.findUnique({
+    where: { idempotencyKey },
+    include: { user: { include: { subscription: { include: { plan: true } } } } }
+  });
   if (!notification || notification.status === "SENT" || notification.status === "CANCELED") {
     return;
   }
@@ -416,10 +420,10 @@ async function sendNotification(job: NotificationJob, attempt: number) {
 
   try {
     const providerMessageId =
-      job.channel === "EMAIL" ? await sendEmail(notification.id) : await sendSms(notification.id, job.userId);
+      job.channel === "EMAIL" ? await sendEmail(notification) : await sendSms(notification);
     await prisma.notification.update({
       where: { id: notification.id },
-      data: { status: "SENT", sentAt: new Date(), providerMessageId }
+      data: { status: "SENT", sentAt: new Date(), providerMessageId, provider: providerName(job.channel) }
     });
   } catch (error) {
     await prisma.notification.update({
@@ -433,22 +437,123 @@ async function sendNotification(job: NotificationJob, attempt: number) {
   }
 }
 
-async function sendEmail(notificationId: string) {
+type NotificationWithUser = NonNullable<Awaited<ReturnType<typeof prisma.notification.findUnique<{ where: { idempotencyKey: string }; include: { user: { include: { subscription: { include: { plan: true } } } } } }>>>>;
+
+async function sendEmail(notification: NotificationWithUser) {
   if (process.env.MOCK_EMAIL_PROVIDER_MODE === "failure") {
     throw new Error("Mock email provider failure");
   }
-  return `mock_email_${notificationId}`;
+  if ((process.env.EMAIL_PROVIDER ?? "mock") !== "resend") {
+    return `mock_email_${notification.id}`;
+  }
+  if (!process.env.RESEND_API_KEY) {
+    throw new Error("RESEND_API_KEY is required");
+  }
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({
+      from: process.env.EMAIL_FROM ?? "TrackWatch <no-reply@trackwatch.local>",
+      to: notification.user.email,
+      subject: notification.title,
+      text: notification.body,
+      tags: [
+        { name: "notification_id", value: notification.id },
+        { name: "type", value: notification.type }
+      ]
+    })
+  });
+  const payload = (await response.json().catch(() => null)) as { id?: string; message?: string } | null;
+  if (!response.ok) {
+    throw new Error(payload?.message ?? `Resend failed with HTTP ${response.status}`);
+  }
+  return payload?.id ?? `resend_${notification.id}`;
 }
 
-async function sendSms(notificationId: string, userId: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user?.phoneVerifiedAt) {
+async function sendSms(notification: NotificationWithUser) {
+  if (!notification.user.phoneVerifiedAt || !notification.user.phoneNumberEncrypted) {
     throw new Error("SMS phone number is not verified");
+  }
+  const reserved = await reserveSmsUsage(notification.userId, notification.user.subscription?.plan.code ?? "FREE");
+  if (!reserved) {
+    await prisma.notification.update({
+      where: { id: notification.id },
+      data: { status: "CANCELED", failedAt: new Date() }
+    });
+    return `quota_exceeded_${notification.id}`;
   }
   if (process.env.MOCK_SMS_PROVIDER_MODE === "failure") {
     throw new Error("Mock SMS provider failure");
   }
-  return `mock_sms_${notificationId}`;
+  if ((process.env.SMS_PROVIDER ?? "mock") !== "twilio") {
+    return `mock_sms_${notification.id}`;
+  }
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const from = process.env.TWILIO_PHONE_NUMBER;
+  if (!sid || !token || !from) {
+    throw new Error("Twilio credentials are required");
+  }
+  const to = decryptServerValue(notification.user.phoneNumberEncrypted);
+  const body = new URLSearchParams({ To: to, From: from, Body: notification.body });
+  const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString("base64")}`,
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body
+  });
+  const payload = (await response.json().catch(() => null)) as { sid?: string; message?: string } | null;
+  if (!response.ok) {
+    throw new Error(payload?.message ?? `Twilio failed with HTTP ${response.status}`);
+  }
+  return payload?.sid ?? `twilio_${notification.id}`;
+}
+
+async function reserveSmsUsage(userId: string, planCode: "FREE" | "PRO" | "BUSINESS") {
+  const month = new Date().toISOString().slice(0, 7);
+  const limit = smsMonthlyLimit(planCode);
+  const usage = await prisma.notificationUsage.upsert({
+    where: { userId_month: { userId, month } },
+    update: {},
+    create: { userId, month }
+  });
+  if (usage.smsCount >= limit) {
+    return false;
+  }
+  const updated = await prisma.notificationUsage.updateMany({
+    where: { id: usage.id, smsCount: { lt: limit } },
+    data: { smsCount: { increment: 1 } }
+  });
+  return updated.count === 1;
+}
+
+function smsMonthlyLimit(planCode: "FREE" | "PRO" | "BUSINESS") {
+  const fallback = planCode === "FREE" ? 5 : planCode === "PRO" ? 50 : 250;
+  return Number(process.env[`${planCode}_SMS_MONTHLY_LIMIT`] ?? fallback);
+}
+
+function providerName(channel: NotificationChannel) {
+  return channel === "EMAIL" ? (process.env.EMAIL_PROVIDER ?? "mock") : (process.env.SMS_PROVIDER ?? "mock");
+}
+
+function decryptServerValue(value: string) {
+  const [ivText, tagText, encryptedText] = value.split(".");
+  if (!ivText || !tagText || !encryptedText) {
+    throw new Error("Invalid encrypted value");
+  }
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivText, "base64url"));
+  decipher.setAuthTag(Buffer.from(tagText, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(encryptedText, "base64url")), decipher.final()]).toString("utf8");
+}
+
+function encryptionKey() {
+  const raw = process.env.ENCRYPTION_KEY ?? "development-only-encryption-key-change-me";
+  return createHash("sha256").update(raw).digest();
 }
 
 async function scheduleNext(trackerId: string, delay: number) {

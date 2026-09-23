@@ -106,7 +106,7 @@ export function numericHistory(tracker: Tracker) {
 }
 
 export function parseNumber(rawValue: string) {
-  const compact = rawValue.replace(/[^\d,.\-]/g, "");
+  const compact = rawValue.replace(/[^\d,.-]/g, "");
   if (!compact) {
     return null;
   }

@@ -167,6 +167,13 @@ const server = createServer(async (request, response) => {
       return json(response, { status: "ok", mode: "local-persistent", trackers: store.trackers.length });
     }
 
+    if (url.pathname === "/metrics" && method === "GET") {
+      response.setHeader("content-type", "text/plain; version=0.0.4; charset=utf-8");
+      response.writeHead(200);
+      response.end(localMetrics());
+      return;
+    }
+
     if (url.pathname === "/auth/register" && method === "POST") {
       const body = await readBody(request);
       const email = String(body.email ?? "demo@trackwatch.local").toLowerCase();
@@ -452,6 +459,55 @@ const server = createServer(async (request, response) => {
           jobs: store.notificationJobs.filter((job) => job.eventId === event.id)
         }))
       );
+    }
+
+    if (url.pathname === "/billing/plans" && method === "GET") {
+      const user = ensureDefaultUser();
+      return json(response, {
+        currentPlan: user.plan ?? "FREE",
+        subscriptionStatus: "ACTIVE",
+        plans: localPlans().map((plan) => ({ ...plan, checkoutEnabled: Boolean(process.env.STRIPE_SECRET_KEY) }))
+      });
+    }
+
+    if (url.pathname === "/billing/checkout" && method === "POST") {
+      const user = ensureDefaultUser();
+      const body = await readBody(request);
+      const plan = String(body.plan ?? "FREE") as "FREE" | "PRO" | "BUSINESS";
+      if (!["PRO", "BUSINESS"].includes(plan)) {
+        return json(response, { error: { code: "INVALID_PLAN", message: "Choose a paid plan." } }, 400);
+      }
+      if (!process.env.STRIPE_SECRET_KEY) {
+        user.plan = plan;
+        await saveStore();
+        return json(response, { url: null, mockActivated: true, plan });
+      }
+      return json(response, { url: `${process.env.APP_URL ?? "http://localhost:3001"}/dashboard/billing?mock=1` });
+    }
+
+    if (url.pathname === "/billing/portal" && method === "POST") {
+      return json(response, { url: null, mockPortal: true });
+    }
+
+    if (url.pathname === "/admin/notifications" && method === "GET") {
+      const jobs = store.notificationJobs;
+      return json(response, {
+        totals: {
+          emails: jobs.filter((job) => job.channel === "EMAIL" && job.status === "SENT").length,
+          sms: jobs.filter((job) => job.channel === "SMS" && job.status === "SENT").length,
+          failed: jobs.filter((job) => job.status === "FAILED").length,
+          pending: jobs.filter((job) => ["PENDING", "PROCESSING"].includes(job.status)).length,
+          providerErrors: jobs.filter((job) => job.status === "FAILED" && job.provider).length
+        },
+        queue: {
+          waiting: jobs.filter((job) => job.status === "PENDING").length,
+          active: jobs.filter((job) => job.status === "PROCESSING").length,
+          failed: jobs.filter((job) => job.status === "FAILED").length,
+          completed: jobs.filter((job) => job.status === "SENT").length
+        },
+        usage: store.notificationUsage,
+        recentFailures: jobs.filter((job) => job.status === "FAILED").slice(0, 20).map(redactJob)
+      });
     }
 
     const notificationEventMatch = url.pathname.match(/^\/notification-events\/([^/]+)$/);
@@ -1037,6 +1093,76 @@ function configuredEmailProvider() {
 
 function configuredSmsProvider() {
   return process.env.SMS_PROVIDER || "mock";
+}
+
+function localPlans() {
+  return [
+    {
+      code: "FREE",
+      name: "Gratuit",
+      trackerLimit: 5,
+      minFrequency: "ONE_DAY",
+      historyDays: 7,
+      monthlyPriceCents: 0
+    },
+    {
+      code: "PRO",
+      name: "Pro",
+      trackerLimit: 100,
+      minFrequency: "FIFTEEN_MINUTES",
+      historyDays: 365,
+      monthlyPriceCents: 1900
+    },
+    {
+      code: "BUSINESS",
+      name: "Business",
+      trackerLimit: 500,
+      minFrequency: "FIFTEEN_MINUTES",
+      historyDays: null,
+      monthlyPriceCents: 9900
+    }
+  ];
+}
+
+function localMetrics() {
+  const sent = store.notificationJobs.filter((job) => job.status === "SENT").length;
+  const failed = store.notificationJobs.filter((job) => job.status === "FAILED").length;
+  const smsSent = store.notificationJobs.filter((job) => job.status === "SENT" && job.channel === "SMS").length;
+  const emailSent = store.notificationJobs.filter((job) => job.status === "SENT" && job.channel === "EMAIL").length;
+  const queueSize = store.notificationJobs.filter((job) => ["PENDING", "PROCESSING"].includes(job.status)).length;
+  return [
+    "# HELP trackwatch_api_up Whether the API is responding.",
+    "# TYPE trackwatch_api_up gauge",
+    "trackwatch_api_up 1",
+    "# TYPE notifications_sent_total counter",
+    `notifications_sent_total ${sent}`,
+    "# TYPE notifications_failed_total counter",
+    `notifications_failed_total ${failed}`,
+    "# TYPE sms_sent_total counter",
+    `sms_sent_total ${smsSent}`,
+    "# TYPE email_sent_total counter",
+    `email_sent_total ${emailSent}`,
+    "# TYPE notification_queue_size gauge",
+    `notification_queue_size ${queueSize}`,
+    "# TYPE provider_errors_total counter",
+    `provider_errors_total ${failed}`,
+    ""
+  ].join("\n");
+}
+
+function redactJob(job: NotificationJob) {
+  return {
+    id: job.id,
+    eventId: job.eventId,
+    trackerId: job.trackerId,
+    userId: job.userId,
+    channel: job.channel,
+    status: job.status,
+    provider: job.provider,
+    attempts: job.attempts,
+    failedAt: job.failedAt,
+    lastError: job.lastError
+  };
 }
 
 function hashSecret(value: string) {

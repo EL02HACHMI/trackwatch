@@ -25,7 +25,8 @@ async function main() {
       trackerLimit: 100,
       minFrequency: "FIFTEEN_MINUTES",
       historyDays: 365,
-      monthlyPriceCents: 1900
+      monthlyPriceCents: 1900,
+      stripePriceId: process.env.STRIPE_PRO_PRICE_ID || null
     }
   });
 
@@ -38,7 +39,8 @@ async function main() {
       trackerLimit: 500,
       minFrequency: "FIFTEEN_MINUTES",
       historyDays: null,
-      monthlyPriceCents: 9900
+      monthlyPriceCents: 9900,
+      stripePriceId: process.env.STRIPE_BUSINESS_PRICE_ID || null
     }
   });
 

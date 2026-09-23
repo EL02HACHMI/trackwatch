@@ -172,6 +172,7 @@ model Plan {
   minFrequency     Frequency
   historyDays      Int?
   monthlyPriceCents Int           @default(0)
+  stripePriceId    String?
   createdAt        DateTime       @default(now())
   subscriptions    Subscription[]
 }
